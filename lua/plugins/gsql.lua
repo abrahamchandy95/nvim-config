@@ -10,14 +10,45 @@
 --   (installed with `cargo install --path crates/gsql-lsp --root ~/.local`).
 return {
   {
-    dir = vim.fn.expand("~/Developer/gsql-lsp/editors/neovim"),
-    name = "gsql.nvim",
-    lazy = false,
-    config = function()
-      require("gsql").setup({
-        -- cmd = { "/path/to/gsql-lsp" }, -- only if it is not on $PATH
+    "neovim/nvim-lspconfig",
+    init = function()
+      vim.filetype.add({ extension = { gsql = "gsql", gsq = "gsql" } })
+      vim.api.nvim_create_autocmd("FileType", {
+        pattern = "gsql",
+        callback = function(ev)
+          local bo = vim.bo[ev.buf]
+          bo.commentstring = "// %s"
+          bo.comments = "s1:/*,mb:*,ex:*/,://,:#"
+          local editorconfig = vim.b[ev.buf].editorconfig or {}
+          if
+            editorconfig.indent_size == nil
+            and editorconfig.indent_style == nil
+          then
+            bo.shiftwidth = 4
+            bo.softtabstop = 4
+            bo.expandtab = true
+          end
+          bo.autoindent = true
+          bo.smartindent = true
+        end,
       })
     end,
+    opts = {
+      servers = {
+        gsql_lsp = {
+          cmd = { "gsql-lsp" },
+          filetypes = { "gsql" },
+          root_markers = {
+            { ".gsqlroot" },
+            { ".git" },
+            { "README.md", "README" },
+          },
+          settings = {
+            gsql = { semanticTokens = { lexical = true } },
+          },
+        },
+      },
+    },
   },
 
   -- A tiger-ish icon for .gsql files in the file tree, buffer line, statusline
