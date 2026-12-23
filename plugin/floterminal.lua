@@ -25,6 +25,8 @@ local function create_floating_window(opts)
     row = row,
     style = "minimal",
     border = "rounded",
+    title = " Terminal ",
+    title_pos = "center",
   }
   local win        = vim.api.nvim_open_win(buf, true, win_config)
   return { buf = buf, win = win }
@@ -46,6 +48,8 @@ vim.api.nvim_create_user_command("Floterminal", function()
       vim.cmd.terminal()
       -- Capture and remember the terminal buffer so we can reuse it next time
       state.floating.buf = vim.api.nvim_get_current_buf()
+      -- keep it out of the tab line, where Shift-L would walk into it
+      vim.bo[state.floating.buf].buflisted = false
     end
 
     -- Nice UX for terminal

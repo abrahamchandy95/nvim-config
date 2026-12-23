@@ -1,0 +1,2 @@
+# Rules for markdown opened in Neovim. A .markdownlint file in a project replaces this one.
+MD013: false # line length: a table row cannot be broken over several lines
