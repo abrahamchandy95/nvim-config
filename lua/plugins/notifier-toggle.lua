@@ -30,7 +30,7 @@ return {
       local quiet = { view = "mini" }
       opts.notify = quiet
       opts.messages = { view = "mini", view_error = "mini", view_warn = "mini" }
-      opts.lsp.message = quiet
+      opts.lsp.message = { enabled = false } -- noice's way to show what a server says is broken, Neovim's own works
       table.insert(opts.routes, {
         view = "notify",
         filter = {
@@ -52,11 +52,32 @@ return {
             { event = { "notify", "msg_show" }, warning = true },
             { event = "notify", any = long },
             { event = "msg_show", kind = { "", "echo", "echomsg", "lua_print", "list_cmd" }, any = long },
+            { event = "msg_show", kind = { "shell_out", "shell_err", "shell_ret" } }, -- of :!make, see below
           },
           ["not"] = { event = "msg_show", min_height = rows },
         },
         opts = { timeout = 8000 },
       })
+
+      -- noice drops every message whose kind it does not know. Neovim's manual says to treat those like any other: the
+      -- error of :cnext, "Already at oldest change", how much :%s has changed. What a :!command prints comes in pieces,
+      -- which belong together below the command.
+      local msg, manager, message = require("noice.ui.msg"), require("noice.message.manager"), require("noice.message")
+      local on_show, output, pieces = msg.on_show, nil, nil
+      msg.on_show = function(event, kind, content, ...)
+        if not vim.startswith(kind, "shell_") then
+          return on_show(event, (kind == "quickfix" or kind == "undo") and "" or kind, content, ...)
+        elseif kind == "shell_cmd" or not output then
+          output, pieces = message(event), {}
+          vim.schedule(function() -- this waits for the end of the command
+            output = nil
+          end)
+        end
+        output.kind = kind
+        output:set(vim.list_extend(pieces, content))
+        output:trim_empty_lines()
+        manager.add(output)
+      end
 
       -- Longer lines wrap at words. noice does not count on that: it fills up each message to the width of the longest
       -- one, reckons the rows as if lines were cut at the edge, and a tab as one column.
@@ -66,6 +87,7 @@ return {
           win_options = { wrap = true },
           buf_options = { tabstop = 1 },
         },
+        confirm = { win_options = { wrap = true, linebreak = false } }, -- or the answers of a long question are cut off
       })
       local format, view = require("noice.text.format"), require("noice.view.nui")
       local align, show = format._align, view.show
@@ -102,6 +124,8 @@ return {
         elseif self._opts.view == "hover" then
           docs = self
           place_soon()
+        elseif self._opts.view == "confirm" and window(self) then
+          vim.api.nvim_win_set_cursor(window(self), { vim.api.nvim_buf_line_count(self._nui.bufnr), 0 }) -- to the answers
         end
       end
       vim.api.nvim_create_autocmd({ "InsertEnter", "CursorMovedI", "VimResized" }, {
