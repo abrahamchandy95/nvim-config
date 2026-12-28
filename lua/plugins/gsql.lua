@@ -1,14 +1,25 @@
 -- GSQL (TigerGraph): file type, tree-sitter highlighting and the gsql-lsp
--- language server, from the local checkout of gsql-lsp.
+-- language server, from the project's own Neovim plugin.
 --
--- * The plugin directory is `editors/neovim` of the repository. It carries the
---   file type detection, the highlight/indent/fold queries and the LSP config.
--- * The tree-sitter parser is compiled from `tree-sitter-gsql/src/parser.c` into
---   `editors/neovim/parser/gsql.so` the first time Neovim starts (and again when
---   the grammar changes). It needs a C compiler (`cc`).
--- * The language server is the `gsql-lsp` binary, found on $PATH
---   (installed with `cargo install --path crates/gsql-lsp --root ~/.local`).
+-- * lazy.nvim installs the plugin from GitHub (abrahamchandy95/gsql-lsp). The
+--   checkout in ~/Developer is not used.
+-- * The plugin compiles the tree-sitter parser the first time Neovim starts
+--   (and again when an update changes the grammar). It needs a C compiler (`cc`).
+-- * The language server is the `gsql-lsp` binary, found on $PATH.
 return {
+  {
+    "abrahamchandy95/gsql-lsp",
+    lazy = false, -- file type detection has to run at startup
+    opts = {
+      lsp = {
+        settings = {
+          -- The server also colors keywords and literals, over those of tree-sitter.
+          gsql = { semanticTokens = { lexical = true } },
+        },
+      },
+    },
+  },
+
   {
     "neovim/nvim-lspconfig",
     init = function()
@@ -19,6 +30,10 @@ return {
           local bo = vim.bo[ev.buf]
           bo.commentstring = "// %s"
           bo.comments = "s1:/*,mb:*,ex:*/,://,:#"
+          -- Typing past 'textwidth' breaks only a line that holds nothing but a
+          -- comment, and the new line keeps its `//` or `#`; code is never broken.
+          vim.opt_local.formatoptions:remove("t")
+          vim.opt_local.formatoptions:append("cq")
           local editorconfig = vim.b[ev.buf].editorconfig or {}
           if
             editorconfig.indent_size == nil
@@ -33,22 +48,6 @@ return {
         end,
       })
     end,
-    opts = {
-      servers = {
-        gsql_lsp = {
-          cmd = { "gsql-lsp" },
-          filetypes = { "gsql" },
-          root_markers = {
-            { ".gsqlroot" },
-            { ".git" },
-            { "README.md", "README" },
-          },
-          settings = {
-            gsql = { semanticTokens = { lexical = true } },
-          },
-        },
-      },
-    },
   },
 
   -- A tiger-ish icon for .gsql files in the file tree, buffer line, statusline

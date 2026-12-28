@@ -7,3 +7,8 @@ vim.b.snacks_indent = false
 
 -- the scroll animation swallows keys while a tall table row goes by, see lua/config/md_tables.lua
 vim.b.snacks_scroll = false
+
+-- the dividers of a hover popup, which Neovim writes into its text as rows of this sign
+if vim.bo.buftype == "nofile" then
+  vim.fn.matchadd("WinSeparator", [[^─\+$]])
+end

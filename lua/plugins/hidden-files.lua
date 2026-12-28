@@ -1,0 +1,88 @@
+-- The file tree hides dotfiles until you press H (Shift-H) in it. The pickers show them.
+-- Gitignored files (build dirs, node_modules, ...) stay out of the way in both; H shows
+-- those in the tree too.
+return {
+  {
+    "nvim-neo-tree/neo-tree.nvim",
+    opts = function(_, opts)
+      -- Neo-tree has its own box to ask for a name, which left an empty `[No Name]` file
+      -- in the tabs after adding a file with `a`. Use the one of the rest of the editor.
+      opts.use_popups_for_input = false
+
+      opts.filesystem = opts.filesystem or {}
+      opts.filesystem.filtered_items = vim.tbl_deep_extend("force", opts.filesystem.filtered_items or {}, {
+        visible = false, -- still dim/hide anything below that is filtered
+        hide_dotfiles = true,
+        hide_gitignored = true,
+        never_show = { ".DS_Store" }, -- the Finder leaves one in every folder
+      })
+
+      -- Do not open a bogus file (e.g. `target_hidden_message`) when pressing
+      -- <CR> or `l` on the `(N hidden items)` informational line in Neo-tree.
+      opts.filesystem.commands = opts.filesystem.commands or {}
+      opts.filesystem.commands.open = function(state)
+        local node = state.tree and state.tree:get_node()
+        if node and node.type == "message" then
+          return
+        end
+        require("neo-tree.sources.filesystem.commands").open(state)
+      end
+
+      -- When Neovim is launched with a directory (e.g. `nvim .`, `nvim docs`),
+      -- Neo-tree hijacks the directory buffer and creates a listed `[No Name]`
+      -- buffer in the editor pane. Replace that auto-created placeholder with
+      -- the dashboard (`buflisted = false`, `bufhidden = "wipe"`) so no
+      -- unrequested `[No Name]` file is created or left behind in the bufferline.
+      local ok, netrw = pcall(require, "neo-tree.setup.netrw")
+      if ok and not netrw._wrapped_no_unnamed then
+        netrw._wrapped_no_unnamed = true
+        local orig_hijack = netrw.hijack
+        netrw.hijack = function()
+          local dir_buf = vim.api.nvim_get_current_buf()
+          local alt_buf = vim.fn.bufnr("#")
+          local dir_win = vim.api.nvim_get_current_win()
+          local hijacked = orig_hijack()
+          if hijacked and (alt_buf < 1 or alt_buf == dir_buf) then
+            vim.w[dir_win].neotree_hijacked_empty = true
+          end
+          return hijacked
+        end
+      end
+
+      opts.event_handlers = opts.event_handlers or {}
+      table.insert(opts.event_handlers, {
+        event = "neo_tree_window_after_open",
+        handler = function()
+          for _, win in ipairs(vim.api.nvim_list_wins()) do
+            if vim.w[win].neotree_hijacked_empty then
+              vim.w[win].neotree_hijacked_empty = nil
+              local buf = vim.api.nvim_win_get_buf(win)
+              if vim.api.nvim_buf_get_name(buf) == "" and not vim.bo[buf].modified then
+                local cur_win = vim.api.nvim_get_current_win()
+                Snacks.dashboard.open({ buf = buf, win = win })
+                if vim.api.nvim_win_is_valid(cur_win) then
+                  vim.api.nvim_set_current_win(cur_win)
+                end
+              end
+            end
+          end
+        end,
+      })
+
+      return opts
+    end,
+  },
+
+  {
+    "folke/snacks.nvim",
+    opts = {
+      picker = {
+        sources = {
+          files = { hidden = true, exclude = { ".DS_Store" } },
+          grep = { hidden = true, exclude = { ".DS_Store" } },
+          explorer = { hidden = true, exclude = { ".DS_Store" } },
+        },
+      },
+    },
+  },
+}

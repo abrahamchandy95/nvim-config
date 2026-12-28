@@ -9,16 +9,16 @@ return {
   {
     "MeanderingProgrammer/render-markdown.nvim",
     opts = function(_, opts)
-      -- draws the tables, see there; on an older Neovim the plugin does, without wrapping them
-      local tables = vim.fn.has("nvim-0.13") == 1 and require("config.md_tables")
+      -- draws tables and formulas instead of the plugin, see there and lua/config/md_math.lua
+      local tables = require("config.md_tables")
       return vim.tbl_deep_extend("force", opts, {
         debounce = 0, -- or the last update of a scroll gets lost, and a table stays raw
-        pipe_table = tables and { enabled = false } or { wrap = false },
-        custom_handlers = tables and {
+        pipe_table = { enabled = false },
+        custom_handlers = {
           markdown = { extends = true, parse = tables.parse },
           markdown_inline = { parse = tables.parse_inline },
-        } or {},
-        on = tables and { render = tables.on_render, clear = tables.on_clear } or {},
+        },
+        on = { render = tables.on_render, clear = tables.on_clear },
         heading = {
           -- a bar at the left edge, as wide as the hashes it replaces so the title stays in place
           icons = function(ctx)
@@ -27,21 +27,28 @@ return {
         },
         checkbox = { enabled = true, unchecked = { icon = "󰄱 " }, checked = { icon = "󰱒 " } },
         code = { left_pad = 1, right_pad = 2 },
-        -- code in hover popups sits on the popup's own background
+        -- documentation in popups: code on the popup's own background and without a row for its language,
+        -- and no spell checking of text that somebody else wrote
         overrides = {
-          buftype = { nofile = { code = { disable_background = true, highlight_border = false, left_pad = 0 } } },
+          buftype = {
+            nofile = {
+              code = { disable_background = true, highlight_border = false, left_pad = 0, language = false },
+              win_options = { spell = { default = false, rendered = false } },
+            },
+          },
         },
       })
     end,
   },
-  -- Pictures inside a document, drawn by kitty. Only PNG files on this Mac: other formats would need
-  -- ImageMagick, and opening a README should not contact other servers.
+  -- Pictures, drawn by kitty: a picture file opens as a picture. Inside a document only local PNG
+  -- files are shown: other formats have to be converted first, and opening a README should not
+  -- contact other servers.
   {
     "folke/snacks.nvim",
     opts = {
       image = {
         enabled = true,
-        formats = { "png" },
+        formats = { "png", "jpg", "jpeg", "webp", "gif", "bmp" },
         resolve = function(_, src)
           if src:find("^%w+://") or not src:lower():find("%.png$") then
             return "/no picture" -- a file that does not exist is skipped without a message
@@ -49,6 +56,28 @@ return {
         end,
         doc = { max_width = 80, max_height = 20 },
         math = { enabled = false },
+      },
+    },
+  },
+  -- Marksman calls a link ambiguous when several files of the project have the same title, even if the link
+  -- names the file. That made thousands of false warnings in a big project, and showing them kept Neovim
+  -- busy for over a minute. Links that lead nowhere are still reported.
+  {
+    "neovim/nvim-lspconfig",
+    opts = {
+      servers = {
+        marksman = {
+          handlers = {
+            ["textDocument/publishDiagnostics"] = function(err, result, ctx)
+              if result then
+                result.diagnostics = vim.tbl_filter(function(d)
+                  return not d.message:find("^Ambiguous link")
+                end, result.diagnostics)
+              end
+              vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx)
+            end,
+          },
+        },
       },
     },
   },

@@ -1,7 +1,14 @@
--- rust: LazyVim's rust extra owns rustaceanvim and rust-analyzer's settings.
+-- Rust tooling.
+-- rust-analyzer (via rustaceanvim), crates.nvim and the rust treesitter parser
+-- come from `lazyvim.plugins.extras.lang.rust` (enabled in lua/user/lazyvim.json);
+-- format-on-save opt-in lives in autoformat.lua.
 --
--- `rust-analyzer` on PATH is usually rustup's proxy, which picks the toolchain
--- per directory: inside a project pinned by rust-toolchain.toml it runs that
+-- Formatting is done by rust-analyzer -> rustfmt, so it picks up the project's
+-- rustfmt.toml and edition. No conform formatter is registered for rust on
+-- purpose: conform falls back to the LSP.
+--
+-- `rust-analyzer` on PATH is rustup's proxy, which picks the toolchain per
+-- directory: inside a project pinned by rust-toolchain.toml it runs that
 -- toolchain's rust-analyzer. A toolchain installed with `profile = "minimal"`
 -- has none, so the server exits at once ("Unknown binary 'rust-analyzer' in
 -- official toolchain ...") and nothing in the editor says why. The extra only
@@ -50,6 +57,12 @@ return {
   {
     "mrcjkb/rustaceanvim",
     init = function()
+      -- To fill the list of <leader>dc, rustaceanvim ran `cargo test --no-run` for every test of
+      -- every file you opened. <leader>dr and <leader>td build only what you pick. Set here because
+      -- the extra replaces `opts.dap`.
+      vim.g.rustaceanvim =
+        vim.tbl_deep_extend("keep", vim.g.rustaceanvim or {}, { dap = { autoload_configurations = false } })
+
       vim.api.nvim_create_autocmd("FileType", {
         group = vim.api.nvim_create_augroup("RustAnalyzerPreflight", { clear = true }),
         pattern = "rust",
@@ -58,10 +71,63 @@ return {
           if vim.bo[args.buf].buftype ~= "" or path == "" then
             return
           end
-          preflight(vim.fs.root(path, ROOT_MARKERS) or vim.fs.dirname(path))
+          local root = vim.fs.root(path, ROOT_MARKERS) or vim.fs.dirname(path)
+          if vim.uv.fs_stat(root) then -- a new file can be in a folder that does not exist yet
+            preflight(root)
+          end
+          -- rustaceanvim starts nothing for a file that is not on disk yet: start it after the first save
+          if not vim.uv.fs_stat(path) and vim.tbl_get(vim.g.rustaceanvim, "server", "auto_attach") ~= false then
+            vim.api.nvim_create_autocmd("BufWritePost", {
+              buffer = args.buf,
+              callback = function()
+                -- it also comes when the write failed, and when it went to another file
+                if vim.uv.fs_stat(vim.api.nvim_buf_get_name(args.buf)) then
+                  require("rustaceanvim.lsp").start(args.buf)
+                  return true
+                end
+              end,
+            })
+          end
         end,
       })
     end,
+    opts = {
+      -- as large as the hover of the other languages, or the docs of a std type fill the screen
+      tools = { float_win_config = { max_width = 120, max_height = 20 } },
+      server = {
+        -- a proxy that shares one rust-analyzer between editors; looking for it (`pgrep`) held up
+        -- the opening of every Rust file
+        lspmux = { enable = false },
+        -- LazyVim promises every server a message before a file is renamed, but Neovim's rename does
+        -- not send it. rust-analyzer waits for it: renaming a module moved the file and left "mod"
+        -- and all paths in the code as they were.
+        before_init = function(params)
+          params.capabilities.workspace.fileOperations.willRename = false
+        end,
+        default_settings = {
+          ["rust-analyzer"] = {
+            cargo = {
+              -- the extra asks for all features, but features can exclude each other. To work on
+              -- code behind one: :RustAnalyzer config { cargo = { features = { "name" } } }
+              allFeatures = false,
+              -- target/rust-analyzer: checks here and builds in a terminal never wait for each other
+              targetDir = true,
+            },
+            -- Lint with clippy instead of plain `cargo check`. rust-analyzer adds --workspace and
+            -- --all-targets itself; cargo refuses a flag that is given twice.
+            check = { command = "clippy" },
+            workspace = { symbol = { search = { kind = "all_symbols", limit = 1000 } } },
+            -- Accepting a call adds only its parentheses, as in go.lua: typing the arguments
+            -- replaced the first placeholder and left the names of the others behind.
+            completion = { callable = { snippets = "add_parentheses" } },
+            inlayHints = {
+              parameterHints = { enable = true },
+              typeHints = { enable = true },
+            },
+          },
+        },
+      },
+    },
   },
 
   -- K and <leader>a use rustaceanvim's grouped hover and code actions. They used to live in

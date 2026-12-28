@@ -8,8 +8,9 @@
 -- without this file: lua/plugins/markdown.lua is the only place that uses it.
 --
 -- Here each row keeps its own line: the raw text is concealed, the first line of the wrapped
--- cells is laid over it and the others follow as virtual lines. That needs Neovim 0.13, the
--- first version in which concealed text takes up no room when a line wraps.
+-- cells is laid over it and the others follow as virtual lines. Before Neovim 0.13 concealed text
+-- still takes up its room when a line wraps: there the drawing first fills the screen lines that
+-- the raw text covers, so a row full of long links can end in an empty line.
 --
 -- Moving up and down leaves the rows drawn. Moving sideways inside one, clicking it, or jumping to
 -- a place in it opens its raw text for editing until the cursor leaves it.
@@ -47,6 +48,16 @@ local function inline_ranges(parser, buf, first, last)
         to = to,
         groups = groups,
         conceal = meta.conceal or (meta[id] and meta[id].conceal),
+      })
+    end
+    for _, formula in ipairs(require("config.md_math").formulas(tree:root(), buf)) do
+      local from = formula.starts[1]
+      rows[formula.row] = rows[formula.row] or {}
+      table.insert(rows[formula.row], {
+        from = from,
+        to = from + #formula.source[1],
+        groups = { "RenderMarkdownMath" },
+        conceal = formula.shown[1],
       })
     end
   end)
@@ -94,18 +105,19 @@ local function characters(text, from, to, ranges)
     elseif col < resume or raw == "\\" and col + 1 < to and text:sub(col + 2, col + 2) == "|" then
       shown = "" -- the rest of a <br>, or the escape that every pipe inside a cell needs
     end
-    if shown ~= "" then
+    -- several characters stand for a whole formula
+    for _, char in ipairs(shown == raw and { raw } or vim.fn.split(shown, "\\zs")) do
       local before = out[#out]
-      if before and before.text:find("^%l") and shown:find("^%u") then
+      if before and before.text:find("^%l") and char:find("^%u") then
         before.ends = true -- camelCase
-      elseif before and before.text:find("^[.,]") and shown:find("^%d") then
+      elseif before and before.text:find("^[.,]") and char:find("^%d") then
         before.ends = false -- 1.5
       end
       out[#out + 1] = {
-        text = shown,
-        width = shown == "\n" and 0 or shown:find("^[ -~]$") and 1 or vim.api.nvim_strwidth(shown),
+        text = char,
+        width = char == "\n" and 0 or char:find("^[ -~]$") and 1 or vim.api.nvim_strwidth(char),
         groups = groups,
-        ends = shown:find("^[%s/_.,-]") ~= nil,
+        ends = char:find("^[%s/_.,-]") ~= nil,
       }
     end
     col = col + #raw
@@ -256,9 +268,26 @@ local function read(parser, buf, node, first, text)
   return rows, aligns, full, words
 end
 
---- The marks that draw one table, for a text area of `room` cells: one for each row, and those of
---- the lines around the table.
-local function draw(parser, buf, node, room)
+--- How many cells of text fit next to each other in a window.
+local function text_width(win)
+  return vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+end
+
+--- The columns at which the raw text of a row goes on in the next screen line of a window.
+local function breaks(win, row)
+  if vim.fn.has("nvim-0.13") == 1 or not vim.wo[win].wrap then
+    return {}
+  end
+  local cols, height = {}, vim.api.nvim_win_text_height(win, { start_row = row, end_row = row })
+  for n = 1, height.all - height.fill - 1 do
+    cols[n] = vim.fn.virtcol2col(win, row + 1, n * text_width(win) + 1) - 1
+  end
+  return cols
+end
+
+--- The marks that draw one table, for a text area of `room` cells: those of each row, and those of
+--- the lines around the table. The raw text is as tall as it is in `win`.
+local function draw(parser, buf, node, room, win)
   local first, indent = node:range()
   local last = first -- not the end of the node, which in a quote reaches into the next line
   for child in node:iter_children() do
@@ -295,42 +324,46 @@ local function draw(parser, buf, node, room)
 
   local marks = {}
   for row = first, last do
-    local lines = {}
-    if rows[row] then
-      local base = row == first and HEADER or (row - first) % 2 == 0 and PLAIN or SHADED
-      local bar = { "│", { base == SHADED and SHADED[1] or "Normal", LINE } }
-      local wrapped, height = {}, 1
+    local lines, cols = {}, breaks(win, row)
+    local base = row == first and HEADER or (row - first) % 2 == 0 and PLAIN or SHADED
+    local bar = { "│", { base == SHADED and SHADED[1] or "Normal", LINE } }
+    local wrapped, height = {}, rows[row] and #cols + 1 or #cols
+    for i, width in ipairs(widths) do
+      wrapped[i] = wrap(rows[row] and rows[row][i] or {}, width)
+      height = math.max(height, #wrapped[i])
+    end
+    for n = 1, height do
+      lines[n] = { prefix(row, n == 1), bar }
       for i, width in ipairs(widths) do
-        wrapped[i] = wrap(rows[row][i] or {}, width)
-        height = math.max(height, #wrapped[i])
+        vim.list_extend(lines[n], pad(wrapped[i][n] or {}, width, aligns[i], base))
+        table.insert(lines[n], bar)
       end
-      for n = 1, height do
-        lines[n] = { prefix(row, n == 1), bar }
-        for i, width in ipairs(widths) do
-          vim.list_extend(lines[n], pad(wrapped[i][n] or {}, width, aligns[i], base))
-          table.insert(lines[n], bar)
-        end
-      end
-    else
-      lines[1] = rule(row, "├", "┼", "┤")
+    end
+    if not rows[row] then
+      lines[#lines + 1] = rule(row, "├", "┼", "┤")
     end
     if row == last and not below then
       lines[#lines + 1] = rule(row, "╰", "┴", "╯")
     end
-    marks[row] = {
-      id = 2 * row + 1,
-      end_col = #text[row - first + 1],
-      conceal = "",
-      virt_text = table.remove(lines, 1),
-      virt_text_pos = "overlay",
-      hl_mode = "combine",
-      virt_lines = lines,
-      -- above the end of line notes of other plugins, which would start at column 0 here
-      priority = 4500,
-    }
+    marks[row] = {}
+    for n = 0, #cols do
+      marks[row][n + 1] = {
+        id = n * 2 ^ 21 + 2 * row + 1,
+        col = cols[n] or 0,
+        virt_text = table.remove(lines, 1),
+        virt_text_pos = "overlay",
+        virt_text_win_col = n > 0 and 0 or nil, -- or the indent of a list would move it
+        hl_mode = "combine",
+        -- above the end of line notes of other plugins, which would start at column 0 here
+        priority = 4500,
+      }
+    end
+    marks[row][1].end_col = #text[row - first + 1]
+    marks[row][1].conceal = ""
+    marks[row][1].virt_lines = lines
   end
   -- wide enough to cover the raw header, which is not concealed in the pinned copy
-  table.insert(marks[first].virt_text, { (" "):rep(room) })
+  table.insert(marks[first][1].virt_text, { (" "):rep(room) })
 
   local top, borders = rule(first, "╭", "┬", "╮"), {}
   if above then
@@ -349,9 +382,9 @@ end
 
 ---@class md_tables.State
 ---@field tick? integer version of the text the tables were drawn for
----@field room? integer width of the text area they were drawn for
+---@field layout? string the windows they were drawn for
 ---@field pattern? string search whose matches they show
----@field rows table<integer, vim.api.keyset.set_extmark> the mark that draws a row
+---@field rows table<integer, table[]> the marks that draw a row, with their columns
 ---@field borders table<integer, table> marks of the lines around a table by row, by its first row
 ---@field shown boolean false while the plugin shows plain text, as in insert mode
 ---@field raw? boolean all rows show their raw text for a moment
@@ -368,41 +401,48 @@ end
 
 --- Draw a row, or let it show its raw text.
 local function paint(buf, state, row)
-  local opts = state.rows[row]
-  if not is_drawn(state, row) then
-    return opts and vim.api.nvim_buf_del_extmark(buf, DRAWN, opts.id)
-  end
-  if row == state.cursor then -- the cursor line by itself would color only the first of its lines
-    local function color(line)
-      return vim.tbl_map(function(chunk)
-        local groups = vim.iter({ chunk[2] or {} }):flatten():totable()
-        table.insert(groups, math.min(#groups + 1, 2), "CursorLine") -- below code and search matches
-        return { chunk[1], groups }
-      end, line)
+  local drawn = is_drawn(state, row)
+  -- the cursor line by itself would color only the first of its lines
+  local function color(line)
+    if row ~= state.cursor then
+      return line
     end
-    opts = vim.tbl_extend("force", opts, {
-      virt_text = color(opts.virt_text),
-      virt_lines = vim.tbl_map(color, opts.virt_lines),
-    })
+    return vim.tbl_map(function(chunk)
+      local groups = vim.iter({ chunk[2] or {} }):flatten():totable()
+      table.insert(groups, math.min(#groups + 1, 2), "CursorLine") -- below code and search matches
+      return { chunk[1], groups }
+    end, line)
   end
-  vim.api.nvim_buf_set_extmark(buf, DRAWN, row, 0, opts)
-  for line, border in pairs(state.borders[row] or {}) do
+  for _, mark in ipairs(state.rows[row] or {}) do
+    if drawn then
+      local opts = vim.tbl_extend("force", mark, {
+        virt_text = color(mark.virt_text),
+        virt_lines = mark.virt_lines and vim.tbl_map(color, mark.virt_lines),
+      })
+      opts.col = nil
+      vim.api.nvim_buf_set_extmark(buf, DRAWN, row, mark.col, opts)
+    else
+      vim.api.nvim_buf_del_extmark(buf, DRAWN, mark.id)
+    end
+  end
+  for line, border in pairs(drawn and state.borders[row] or {}) do
     vim.api.nvim_buf_set_extmark(buf, DRAWN, line, 0, border)
   end
 end
 
-local function refresh(buf, state)
+local function refresh(buf, state, closed)
   if state.tick ~= vim.api.nvim_buf_get_changedtick(buf) then
     return -- the rows have moved, and the plugin is about to ask for new ones
   end
   local before, here = state.cursor, buf == vim.api.nvim_get_current_buf()
   state.cursor = here and vim.api.nvim_win_get_cursor(0)[1] - 1 or nil
   paint(buf, state, before)
+  paint(buf, state, closed)
   paint(buf, state, state.cursor)
   -- Neovim does not scroll by itself to what is drawn below the last line of the file
   if is_drawn(state, state.cursor) and state.cursor + 1 == vim.api.nvim_buf_line_count(buf) then
     local line = vim.fn.winline()
-    local missing = #state.rows[state.cursor].virt_lines - (vim.api.nvim_win_get_height(0) - line)
+    local missing = #state.rows[state.cursor][1].virt_lines - (vim.api.nvim_win_get_height(0) - line)
     if missing > 0 and line > 1 then
       vim.cmd.normal({ math.min(missing, line - 1) .. vim.keycode("<C-e>"), bang = true })
     end
@@ -425,7 +465,8 @@ end
 local function follow_cursor(buf, state)
   local view, last = vim.fn.winsaveview(), state.last
   local row = view.lnum - 1
-  if state.open ~= row then
+  local closed = state.open ~= row and state.open or nil -- not always the last row of the cursor
+  if closed then
     state.open = nil
   end
   local sideways = view.lnum == last.lnum and view.col ~= last.col
@@ -434,7 +475,7 @@ local function follow_cursor(buf, state)
     state.open = row
   end
   state.last, state.stepping = view, false
-  refresh(buf, state)
+  refresh(buf, state, closed)
 end
 
 --- Show the raw text of all rows, for tools that put marks on it, or draw them again.
@@ -526,22 +567,25 @@ vim.api.nvim_create_autocmd("BufUnload", {
 
 -- Hooks for render-markdown -----------------------------------------------------------------
 
---- The windows of this tab page that show a buffer, and the text width that fits all of them.
+--- The windows of this tab page that show a buffer, the text width that fits all of them, and the
+--- widest one: its raw text has the fewest lines. The last value changes when a new drawing is due.
 local function windows(buf)
-  local wins, room = {}, math.huge
+  local wins, room, widest = {}, math.huge, nil
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_get_buf(win) == buf then
       wins[#wins + 1] = win
-      room = math.min(room, vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff)
+      room = math.min(room, text_width(win))
+      widest = widest and text_width(widest) >= text_width(win) and widest or win
     end
   end
-  return wins, room
+  local layout = widest and ("%d %d %s"):format(room, text_width(widest), vim.wo[widest].wrap)
+  return wins, room, widest, layout
 end
 
 --- Draw the tables near a window.
 local function draw_visible(ctx)
   local buf, found = ctx.buf, {}
-  local wins, room = windows(buf)
+  local wins, room, widest, layout = windows(buf)
   for _, win in ipairs(wins) do
     local height = vim.api.nvim_win_get_height(win)
     local top, bottom = vim.fn.line("w0", win) - height, vim.fn.line("w$", win) + height
@@ -557,8 +601,8 @@ local function draw_visible(ctx)
   end
 
   local tick = vim.api.nvim_buf_get_changedtick(buf)
-  if state.tick ~= tick or state.room ~= room or state.pattern ~= search_pattern() then
-    state.tick, state.room, state.pattern = tick, room, search_pattern()
+  if state.tick ~= tick or state.layout ~= layout or state.pattern ~= search_pattern() then
+    state.tick, state.layout, state.pattern = tick, layout, search_pattern()
     state.rows, state.borders = {}, {}
     vim.api.nvim_buf_clear_namespace(buf, DRAWN, 0, -1)
     -- treesitter-context copies the header again only for other text or other diagnostics
@@ -569,8 +613,10 @@ local function draw_visible(ctx)
     if not state.borders[first] then
       local _, _, last = node:range()
       parser:parse({ first, last + 1 })
+      -- icons from before this was a table take up room in its rows; the plugin renews all of them after this
+      vim.api.nvim_buf_clear_namespace(buf, vim.api.nvim_create_namespace("render-markdown.nvim"), first, last + 1)
       local rows
-      rows, state.borders[first] = draw(parser, buf, node, room)
+      rows, state.borders[first] = draw(parser, buf, node, room, widest)
       for row, opts in pairs(rows) do
         state.rows[row] = opts
         paint(buf, state, row)
@@ -599,13 +645,15 @@ local function in_cell(buf, node)
   return around ~= nil and around:type() == "pipe_table_cell"
 end
 
---- What the plugin adds to links and code. Not inside cells: its icons would take up room there,
---- although the text around them is hidden.
+--- What the plugin adds to links and code, and the text of formulas. Not inside cells: both would take
+--- up room there, although the text around them is hidden, and a row would wrap in other places. The table has
+--- the formulas in its own drawing.
 function M.parse_inline(ctx)
   if in_cell(ctx.buf, ctx.root) then
     return {}
   end
-  return require("render-markdown.handler.markdown_inline").parse(ctx)
+  local marks = require("render-markdown.handler.markdown_inline").parse(ctx)
+  return vim.list_extend(marks, require("config.md_math").parse(ctx))
 end
 
 -- snacks.nvim draws a picture below its line, which would tear a table apart: its text has to do
@@ -641,8 +689,8 @@ function M.on_render(ctx)
     end
   end
   refresh(buf, state)
-  -- another tab page, line numbers switched on or off, or a new search
-  if select(2, windows(buf)) ~= state.room or search_pattern() ~= state.pattern then
+  -- another tab page, line numbers or wrapping switched on or off, or a new search
+  if select(4, windows(buf)) ~= state.layout or search_pattern() ~= state.pattern then
     require("render-markdown").render({ buf = buf })
   elseif vim.fn.getcmdtype():find("^[/?]") then
     vim.cmd.redraw() -- Neovim would wait for the next key of the search

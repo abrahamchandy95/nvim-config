@@ -5,7 +5,15 @@ return {
     opts = {
       diagnostics = {
         virtual_text = false,
-        virtual_lines = { current_line = true },
+        virtual_lines = {
+          current_line = true,
+          -- clippy ends each message with a link and the name of its rule: two more lines that push the code
+          -- down. <leader>cd still shows them.
+          format = function(diagnostic)
+            local code = diagnostic.code and diagnostic.code .. ": " or ""
+            return code .. diagnostic.message:gsub("\nfor further information visit.*", "")
+          end,
+        },
       },
     },
   },

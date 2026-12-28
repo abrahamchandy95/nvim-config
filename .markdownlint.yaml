@@ -1,2 +1,4 @@
 # Rules for markdown opened in Neovim. A .markdownlint file in a project replaces this one.
 MD013: false # line length: a table row cannot be broken over several lines
+MD032: false # blank lines around lists: a list may start right below its sentence
+MD060: false # spaces around the bars of a table: tables are drawn with aligned columns anyway
