@@ -7,3 +7,5 @@ foo.*
 *.log
 data
 graphify-out/
+# keeps theme/ when git goes to a commit without it: kitty would stop following the folder
+theme/.keep

@@ -1,6 +1,7 @@
 -- Options, set right after those of LazyVim and Omarchy (lua/plugins/init.lua loads this file).
 -- LazyVim has read a few settings by then: 'clipboard', vim.g.ai_cmp and vim.g.lazyvim_{picker,cmp,explorer,blink_main}.
--- Those work only from lua/config/options.lua, which Omarchy may reset.
+-- Those work only from lua/config/options.lua, which Omarchy may reset. What an extra reads works only from init.lua.
+vim.g.lazyvim_python_lsp = "basedpyright" -- as there; this line counts after a reset of that file
 vim.opt.relativenumber = true
 vim.g.autoformat = false -- lua/plugins/autoformat.lua turns it on for some languages
 

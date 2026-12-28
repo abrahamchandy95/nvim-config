@@ -31,15 +31,14 @@ end
 
 --- Without a .clang-format: the stock style that the saved file follows to the letter, if any.
 local function stock_style(path, text)
-  if vim.fn.executable("clang-format") == 0 then
-    return
-  end
   local styles = vim.tbl_map(function(name)
     local arg = "--style=" .. name
-    return { arg, vim.system({ "clang-format", arg, "--assume-filename=" .. path }, { stdin = text }) }
+    -- an error when it is missing, or the Python that it runs on
+    local ok, run = pcall(vim.system, { "clang-format", arg, "--assume-filename=" .. path }, { stdin = text })
+    return { arg, ok and run }
   end, { "Google", "LLVM" })
   for _, style in ipairs(styles) do
-    if style[2]:wait().stdout == text then
+    if style[2] and style[2]:wait().stdout == text then
       return style[1]
     end
   end

@@ -49,17 +49,17 @@ vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = apply })
 
 -- Vim calls a line added in whichever window has it, so the lines that were removed were green too. Of two
 -- windows the first is the old side: what only that one has is gone, so make it red.
-vim.api.nvim_create_autocmd("DiffUpdated", {
-  group = group,
-  callback = function()
-    local wins = vim.tbl_filter(function(win)
-      return vim.wo[win].diff
-    end, vim.api.nvim_tabpage_list_wins(0))
-    -- the windows of a merge come one after the other, so for a moment they are two as well
-    for i, win in ipairs(wins) do
-      vim.wo[win][0].winhighlight = #wins == 2 and i == 1 and "DiffAdd:DiffOldLine,DiffTextAdd:DiffOldText" or ""
-    end
-  end,
-})
+local function sides()
+  local wins = vim.tbl_filter(function(win)
+    return vim.wo[win].diff
+  end, vim.api.nvim_tabpage_list_wins(0))
+  -- the windows of a merge come one after the other, so for a moment they are two as well
+  for i, win in ipairs(wins) do
+    vim.wo[win][0].winhighlight = #wins == 2 and i == 1 and "DiffAdd:DiffOldLine,DiffTextAdd:DiffOldText" or ""
+  end
+end
+vim.api.nvim_create_autocmd("DiffUpdated", { group = group, callback = sides })
+-- a third window that opens or closes does not always send DiffUpdated, and one that closes still counts for a moment
+vim.api.nvim_create_autocmd({ "WinNew", "WinClosed" }, { group = group, callback = vim.schedule_wrap(sides) })
 
 apply()

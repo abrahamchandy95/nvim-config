@@ -1,10 +1,17 @@
--- JSON files whose programs allow comments, which jq calls an error
+-- JSON files whose programs allow comments and a comma at the end of a list, which jq calls errors. Without any they
+-- are plain JSON, which it checks and formats.
+local function json(_, buf)
+  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+  local rest = text:gsub("\\.", ""):gsub('"[^"\n]*"', "") -- a string can have a // too
+  return (not rest:find("%S") or rest:find("/[/*]") or rest:find(",%s*[%]}]")) and "jsonc" or "json"
+end
 vim.filetype.add({
-  filename = { [".devcontainer.json"] = "jsonc" },
+  filename = { [".devcontainer.json"] = json },
   pattern = {
-    [".*/%.vscode/.*%.json"] = "jsonc",
-    [".*/%.devcontainer/.*%.json"] = "jsonc",
-    [".*/%.?zed/.*%.json"] = "jsonc",
+    [".*/%.vscode/.*%.json"] = json,
+    [".*/%.devcontainer/.*%.json"] = json,
+    [".*/%.zed/.*%.json"] = json,
+    [".*/%.config/zed/.*%.json"] = json,
   },
 })
 
@@ -38,6 +45,14 @@ return {
           return ft ~= "markdown"
         end, vim.lsp.config.tailwindcss.filetypes or {}),
       })
+      -- LazyVim gives the folds of a server to the window you are in when it starts. With `nvim -O a.py b.lua` that can
+      -- show the other file, which could not be folded then.
+      opts.folds = { enabled = false }
+      Snacks.util.lsp.on({ method = "textDocument/foldingRange" }, function(buf)
+        if vim.api.nvim_get_current_buf() == buf and LazyVim.set_default("foldmethod", "expr") then
+          LazyVim.set_default("foldexpr", "v:lua.vim.lsp.foldexpr()")
+        end
+      end)
     end,
   },
 

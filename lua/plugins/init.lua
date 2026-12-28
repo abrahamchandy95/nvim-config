@@ -18,7 +18,7 @@ local function load(name)
   end, { msg = "Failed loading user." .. name })
 end
 
-load("options") -- before the extras, since some of them read a vim.g switch while they load
+load("options")
 local group = vim.api.nvim_create_augroup("user_config", { clear = true })
 for event, name in pairs({ LazyVimKeymaps = "keymaps", LazyVimAutocmds = "autocmds" }) do
   vim.api.nvim_create_autocmd("User", {
@@ -30,9 +30,9 @@ for event, name in pairs({ LazyVimKeymaps = "keymaps", LazyVimAutocmds = "autocm
   })
 end
 
--- LazyVim has already imported the extras that Omarchy lists. Its own import list, read again with our file, adds
--- ours, and :LazyExtras writes there too. They still come before every other file of this folder; LazyVim's check
--- would complain because it only looks at the name of the folder.
+-- LazyVim has already imported our extras, because init.lua names our list. When Omarchy has reset that file, it has
+-- imported Omarchy's: its import list, read again with our file, adds ours, and :LazyExtras writes there too. They
+-- still come before every other file of this folder; LazyVim's check would complain because it only looks at its name.
 LazyVim.config.json.path = dir .. "lazyvim.json"
 LazyVim.config.json.load()
 vim.g.lazyvim_check_order = false

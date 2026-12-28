@@ -57,6 +57,10 @@ return {
         netrw._wrapped_no_unnamed = true
         local orig_hijack = netrw.hijack
         netrw.hijack = function()
+          if vim.fn.expand("<stack>"):find("netrw#") then
+            vim.bo.buflisted = false
+            return false -- :Texplore opens a tab page on the working directory, and in it its own list of the folder
+          end
           local dir_buf = vim.api.nvim_get_current_buf()
           local alt_buf = vim.fn.bufnr("#")
           local dir_win = vim.api.nvim_get_current_win()
@@ -94,8 +98,9 @@ return {
         handler = vim.schedule_wrap(function()
           for _, buf in ipairs(vim.api.nvim_list_bufs()) do
             local bo = vim.bo[buf]
-            local empty = bo.buflisted and bo.buftype == "" and not bo.modified
-            if empty and vim.api.nvim_buf_get_name(buf) == "" and #vim.fn.win_findbuf(buf) == 0 then
+            local empty = vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, 2, false), { "" }) and not bo.modified
+            local unnamed = bo.buflisted and bo.buftype == "" and vim.api.nvim_buf_get_name(buf) == ""
+            if empty and unnamed and #vim.fn.win_findbuf(buf) == 0 then
               vim.api.nvim_buf_delete(buf, {})
             end
           end

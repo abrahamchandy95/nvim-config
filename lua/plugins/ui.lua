@@ -10,6 +10,11 @@ local function from(columns, part)
   return part
 end
 
+-- a name for the status line or the tabs: Neovim would run a "%{...}" in it, and a lone % can empty the whole line
+local function plain(name)
+  return (name:gsub("%%", "%%%%"))
+end
+
 -- grep results without their indentation, which pushes the matched text out of a narrow list.
 -- The list gets a copy: the preview still needs the real columns.
 local function unindented(item, picker)
@@ -116,15 +121,27 @@ return {
         end
         return tab
       end
-      -- the folder in front of two files with the same name: without this, Neovim runs a "%{...}" in it
+      -- the folder in front of two files with the same name
       local duplicates = require("bufferline.duplicates")
       local folder = duplicates.component
       duplicates.component = function(context)
         local part = folder(context)
         if part then
-          part.text = part.text:gsub("%%", "%%%%")
+          part.text = plain(part.text)
         end
         return part
+      end
+      -- One redraw for all errors that arrive together. After a rename in 100 open files there were so many, each of
+      -- all tabs, that nothing else got its turn.
+      local waiting = false
+      ui.refresh = function()
+        if not waiting then
+          waiting = true
+          vim.defer_fn(function()
+            waiting = false
+            vim.cmd.redrawtabline()
+          end, 50)
+        end
       end
       require("bufferline").setup(opts)
     end,
@@ -215,13 +232,17 @@ return {
           icon = "",
           padding = { left = 2, right = 1 },
           fmt = function(name)
+            name = name:gsub("%%%%", "%%") -- lualine has doubled every %, and the cut could leave half of a pair
             local room = math.floor(vim.o.columns / 7)
-            return #name > room and name:sub(1, room - 1) .. "…" or name
+            if vim.fn.strchars(name) > room then
+              name = vim.fn.strcharpart(name, 0, room - 1) .. "…"
+            end
+            return plain(name)
           end,
         }),
       }
       s.lualine_c = {
-        from(100, LazyVim.lualine.root_dir()),
+        from(100, vim.tbl_extend("error", LazyVim.lualine.root_dir(), { fmt = plain })),
         {
           "filetype",
           icon_only = true,
@@ -253,7 +274,7 @@ return {
         noice("mode", function()
           return { fg = Snacks.util.color("Constant") }
         end),
-        from(75, { busy, color = dim }),
+        from(75, { busy, fmt = plain, color = dim }),
         from(100, { require("lazy.status").updates, cond = require("lazy.status").has_updates, color = dim }),
         from(75, {
           "diff",
@@ -280,8 +301,7 @@ return {
         for _, win in ipairs(files()) do
           local other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
           if file ~= "" and other ~= file and vim.fs.basename(other) == vim.fs.basename(file) then
-            local folder = vim.fs.basename(vim.fs.dirname(file)):gsub("%%", "%%%%") -- or Neovim runs a "%{...}" in it
-            return folder .. "/" .. name
+            return plain(vim.fs.basename(vim.fs.dirname(file))) .. "/" .. name
           end
         end
         return name
@@ -315,26 +335,25 @@ return {
       end)
     end,
   },
-  -- The name of the function in the status line comes from trouble.nvim, which keeps the rest of the line with every name
-  -- of a file. A minified file has 60,000 of them in one line of 700 KB: that took 20 GB. No text from such lines.
+  -- The name of the function in the status line comes from trouble.nvim, which goes through the whole line again for
+  -- each name in it, and keeps the rest of the line with it. A minified file has 60,000 names in one line of 700 KB:
+  -- that took minutes and 20 GB. Of a long line only the first 20 names.
   {
     "folke/trouble.nvim",
     opts = function()
-      local item = require("trouble.item")
-      local add_text = item.add_text
-      item.add_text = function(items, opts)
-        local long = {} ---@type table<string, boolean> by buffer and line
-        for _, name in ipairs(items) do
-          local buf, row = name.buf, name.pos[1]
-          if buf and vim.api.nvim_buf_is_loaded(buf) and row <= vim.api.nvim_buf_line_count(buf) then
-            local line, offset = buf .. ":" .. row, vim.api.nvim_buf_get_offset
-            if long[line] == nil then
-              long[line] = offset(buf, row) - offset(buf, row - 1) > 5000
-            end
-            name.item.text = name.item.text or long[line] and "" or nil
-          end
+      local lsp = require("trouble.sources.lsp")
+      local to_items = lsp.results_to_items
+      lsp.results_to_items = function(client, names, uri)
+        local buf, offset = uri and vim.uri_to_bufnr(uri), vim.api.nvim_buf_get_offset
+        local count = {} ---@type table<integer, integer> by line
+        local function keep(name)
+          local row = (name.selectionRange or name.range or name.location.range).start.line
+          count[row] = (count[row] or 0) + 1
+          local few = count[row] <= 20 or row >= vim.api.nvim_buf_line_count(buf)
+          name.children = name.children and vim.tbl_filter(keep, name.children)
+          return few or offset(buf, row + 1) - offset(buf, row) <= 1000
         end
-        return add_text(items, opts)
+        return to_items(client, buf and vim.tbl_filter(keep, names) or names, uri)
       end
     end,
   },
@@ -347,7 +366,6 @@ return {
       lsp = { progress = { enabled = false } },
       views = {
         cmdline_popup = { size = { min_width = 50 }, border = { style = "rounded", padding = { 0, 1 } } },
-        mini = { size = { max_width = 60, max_height = 20 }, win_options = { wrap = true } },
       },
     },
   },

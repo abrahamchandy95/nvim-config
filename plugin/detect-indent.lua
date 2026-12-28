@@ -67,3 +67,13 @@ vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWritePost", "File
     end
   end,
 })
+
+-- Neovim applies an .editorconfig after that. One that says spaces for all files does not mean the Makefile.
+local properties = require("editorconfig").properties
+for _, name in ipairs({ "indent_style", "indent_size" }) do
+  local set = properties[name]
+  properties[name] = function(buf, value, project)
+    local make = vim.bo[buf].filetype == "make" or vim.bo[buf].filetype == "automake"
+    return set(buf, make and project.indent_style == "space" and "tab" or value, project)
+  end
+end
