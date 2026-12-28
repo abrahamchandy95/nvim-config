@@ -1,3 +1,13 @@
+-- JSON files whose programs allow comments, which jq calls an error
+vim.filetype.add({
+  filename = { [".devcontainer.json"] = "jsonc" },
+  pattern = {
+    [".*/%.vscode/.*%.json"] = "jsonc",
+    [".*/%.devcontainer/.*%.json"] = "jsonc",
+    [".*/%.?zed/.*%.json"] = "jsonc",
+  },
+})
+
 return {
   -- LazyVim starts every language server that Mason has installed: name the unwanted ones here
   {
@@ -37,7 +47,14 @@ return {
     opts = function(_, opts)
       local find = require("conform.util").find_executable
       opts.formatters_by_ft.python = { "ruff_format", "black", stop_after_first = true }
-      opts.formatters.ruff_format = { command = find({ ".venv/bin/ruff" }, "ruff") }
+      opts.formatters.ruff_format = {
+        command = find({ ".venv/bin/ruff" }, "ruff"),
+        -- not the ruff of this computer in place of the project's own black
+        condition = function(_, ctx)
+          local venv = vim.fs.find(".venv", { path = ctx.dirname, upward = true })[1]
+          return not venv or vim.fn.executable(venv .. "/bin/black") == 0 or vim.fn.executable(venv .. "/bin/ruff") == 1
+        end,
+      }
       opts.formatters.black = { command = find({ ".venv/bin/black" }, "black") }
     end,
   },

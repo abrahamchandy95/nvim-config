@@ -1,0 +1,2 @@
+# Neovim's backgrounds are see-through, so lua/config/contrast.lua reads the color behind the text here.
+background = "#1e1e2e"

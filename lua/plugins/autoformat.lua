@@ -23,11 +23,13 @@ return {
       formatters = {
         stylua = {
           prepend_args = function(_, ctx)
-            local style = { "stylua.toml", ".stylua.toml", ".editorconfig" }
-            if vim.fs.find(style, { path = ctx.dirname, upward = true })[1] then
+            local style = vim.fs.find({ "stylua.toml", ".stylua.toml" }, { path = ctx.dirname, upward = true })[1]
+            local project = vim.b[ctx.buf].editorconfig or {} -- many of them say nothing about the indent
+            if style or project.indent_style or project.indent_size then
               return {}
             end
-            return { "--indent-type", "Spaces", "--indent-width", "2", "--column-width", "78" }
+            local args = { "--indent-type", "Spaces", "--indent-width", "2" }
+            return project.max_line_length and args or vim.list_extend(args, { "--column-width", "78" })
           end,
         },
       },

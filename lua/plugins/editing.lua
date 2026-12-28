@@ -1,5 +1,6 @@
 -- Write the files that a rename changed: cargo, the tests and Claude Code read those, not what is open here. The
--- ones you never looked at are closed again, or a rename across a workspace leaves a tab for each of them.
+-- ones that only the rename opened are closed again, or one across a workspace leaves a tab for each of them.
+local listed = {} -- what was open before it
 local function write_renamed(edit)
   local uris = vim.tbl_keys(edit.changes or {})
   for _, change in ipairs(edit.documentChanges or {}) do
@@ -23,8 +24,25 @@ local function write_renamed(edit)
       vim.cmd("silent! update")
     end)
     vim.o.eventignore = ignored
-    if vim.fn.getbufinfo(buf)[1].lastused == 0 and not vim.bo[buf].modified then
+    if not listed[buf] and vim.fn.getbufinfo(buf)[1].lastused == 0 and not vim.bo[buf].modified then
       vim.api.nvim_buf_delete(buf, {})
+    end
+  end
+
+  -- Neovim tells the server that a folder has moved, but not which files are in it now: rust-analyzer went on looking for
+  -- the mod.rs of the new name.
+  for _, change in ipairs(edit.documentChanges or {}) do
+    local moved = change.kind == "rename" and vim.uri_to_fname(change.newUri)
+    if moved and vim.fn.isdirectory(moved) == 1 then
+      local files = {}
+      for name, type in vim.fs.dir(moved, { depth = 20 }) do
+        if type == "file" then
+          table.insert(files, { uri = vim.uri_from_fname(vim.fs.joinpath(moved, name)), type = 1 }) -- 1: created
+        end
+      end
+      for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+        client:notify("workspace/didChangeWatchedFiles", { changes = files })
+      end
     end
   end
 end
@@ -42,6 +60,14 @@ return {
         local ok, err = pcall(move, ...)
         vim.o.eventignore = ignored
         assert(ok, err)
+      end
+      local apply = vim.lsp.util.apply_workspace_edit
+      vim.lsp.util.apply_workspace_edit = function(...)
+        listed = {}
+        for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+          listed[buf] = vim.bo[buf].buflisted
+        end
+        return apply(...)
       end
       return { post_hook = write_renamed }
     end,

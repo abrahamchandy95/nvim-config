@@ -22,7 +22,7 @@ local warned_toolchains = {}
 
 -- Async and once per project root, so opening a Rust file never waits on it.
 local function preflight(root)
-  if checked_roots[root] then
+  if checked_roots[root] or vim.fn.executable("rust-analyzer") == 0 then
     return
   end
   checked_roots[root] = true

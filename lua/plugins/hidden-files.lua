@@ -1,10 +1,29 @@
 -- The file tree hides dotfiles until you press H (Shift-H) in it. The pickers show them.
 -- Gitignored files (build dirs, node_modules, ...) stay out of the way in both; H shows
 -- those in the tree too.
+
+-- What netrw does at the start ended the folding of every long file named on the command line.
+vim.api.nvim_create_autocmd("User", {
+  group = vim.api.nvim_create_augroup("no_netrw_at_start", { clear = true }),
+  pattern = "LazyDone",
+  once = true,
+  callback = function()
+    pcall(vim.api.nvim_clear_autocmds, { group = "FileExplorer", event = "VimEnter" })
+  end,
+})
+
 return {
   {
     "nvim-neo-tree/neo-tree.nvim",
+    optional = true, -- :LazyExtras can turn it off
+    event = "VeryLazy",
     opts = function(_, opts)
+      -- From here on `:e src` opens the tree too, instead of the two ways that Neovim has to show a
+      -- folder: netrw, and a list that also makes it the working directory.
+      for _, group in ipairs({ "FileExplorer", "nvim.dir" }) do
+        pcall(vim.api.nvim_clear_autocmds, { group = group })
+      end
+
       -- Neo-tree has its own box to ask for a name, which left an empty `[No Name]` file
       -- in the tabs after adding a file with `a`. Use the one of the rest of the editor.
       opts.use_popups_for_input = false
@@ -67,6 +86,20 @@ return {
             end
           end
         end,
+      })
+
+      -- The popups that are left (/ filters, ? helps) do the same as long as no file is open.
+      table.insert(opts.event_handlers, {
+        event = "neo_tree_popup_buffer_leave",
+        handler = vim.schedule_wrap(function()
+          for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+            local bo = vim.bo[buf]
+            local empty = bo.buflisted and bo.buftype == "" and not bo.modified
+            if empty and vim.api.nvim_buf_get_name(buf) == "" and #vim.fn.win_findbuf(buf) == 0 then
+              vim.api.nvim_buf_delete(buf, {})
+            end
+          end
+        end),
       })
 
       return opts

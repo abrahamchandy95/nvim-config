@@ -31,6 +31,9 @@ end
 
 --- Without a .clang-format: the stock style that the saved file follows to the letter, if any.
 local function stock_style(path, text)
+  if vim.fn.executable("clang-format") == 0 then
+    return
+  end
   local styles = vim.tbl_map(function(name)
     local arg = "--style=" .. name
     return { arg, vim.system({ "clang-format", arg, "--assume-filename=" .. path }, { stdin = text }) }

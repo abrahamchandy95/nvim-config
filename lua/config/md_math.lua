@@ -11,6 +11,8 @@ local M = {}
 local symbols = setmetatable({
   ["_="] = "₌",
   ["^="] = "⁼",
+  ["_,"] = ",", -- that file has a wide one for vertical text
+  ["^,"] = ",",
   ["^∘"] = "°",
   langle = "⟨",
   rangle = "⟩",
@@ -31,7 +33,8 @@ local symbols = setmetatable({
       end
       local kind, from, to = line:match("'texSu%a+','\\?([_^])','(.-)'%s*,%s*'(.-)'%)")
       if kind then
-        symbols[kind .. (symbols[from:match("^\\\\(%a+)")] or from)] = to
+        local small = kind .. (symbols[from:match("^\\\\(%a+)")] or from)
+        symbols[small] = symbols[small] or to
       end
     end
     return symbols[key]

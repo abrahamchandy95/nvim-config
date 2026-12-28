@@ -13,7 +13,8 @@ local function strengthen()
     local fg, sp = hl.fg and contrast.strong(hl.fg), hl.sp and contrast.strong(hl.sp)
     -- a block behind dark text; the faint tints of diffs and headings are not pale, just dark
     local bg = hl.bg and contrast.luminance(hl.bg) > 0.3 and contrast.strong(hl.bg) or hl.bg
-    if fg ~= hl.fg or sp ~= hl.sp or bg ~= hl.bg then
+    -- not the tabs: lua/plugins/ui.lua has mixed theirs, and this runs again when a theme or a setting is saved
+    if not vim.startswith(name, "BufferLine") and (fg ~= hl.fg or sp ~= hl.sp or bg ~= hl.bg) then
       hl.fg, hl.sp, hl.bg = fg, sp, bg
       vim.api.nvim_set_hl(0, name, hl)
     end

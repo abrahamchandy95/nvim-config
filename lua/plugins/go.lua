@@ -18,6 +18,22 @@ end
 
 return {
   { import = "lazyvim.plugins.extras.lang.go" },
+  -- neotest-golang sets dap-go up again for each test it debugs, and each time that added its entries
+  -- to the list of <leader>dc once more
+  {
+    "leoluz/nvim-dap-go",
+    lazy = true, -- with the debugger, not at every start
+    config = function(_, opts)
+      local go, dap = require("dap-go"), require("dap")
+      local setup = go.setup
+      setup(opts)
+      go.setup = function(...)
+        local list = vim.list_slice(dap.configurations.go)
+        setup(...)
+        dap.configurations.go = list
+      end
+    end,
+  },
   {
     "neovim/nvim-lspconfig",
     opts = {

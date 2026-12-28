@@ -1,7 +1,8 @@
 -- clangd, mostly for C trees that were never built here. Without a compile database it finds none of
 -- their headers: a file shows some 20 false errors, struct members do not complete, and going to a
 -- definition stays on the call. So it gets every folder that makes an #include of the tree work.
--- A project with a compile database, a compile_flags.txt or a .clangd is left alone.
+-- A project with a compile database (also in build/, where CMake puts it), a compile_flags.txt or a
+-- .clangd is left alone.
 
 local BUILT = { "compile_commands.json", "compile_flags.txt", ".clangd" }
 
@@ -24,12 +25,18 @@ local function guess(includes, files, usr_include)
     known[path], named[name] = true, named[name] or {}
     table.insert(named[name], path)
   end
-  local votes, system, after = {}, {}, {}
+  -- folders with a header named like one of the C library, which they must not replace
+  local system, after = {}, {}
+  for path in pairs(known) do
+    local folder, name = path:match("^(.*)/([^/]+)$")
+    if system[name] == nil then
+      system[name] = name:find("%.h$") ~= nil and vim.uv.fs_stat(usr_include .. name) ~= nil
+    end
+    after[folder] = after[folder] or system[name]
+  end
+  local votes = {}
   for path, include in includes:gmatch("([^\n:]+):([^\n]+)") do
     if not include:find("..", 1, true) and not known[path:match("^.*/") .. include] then
-      if system[include] == nil then
-        system[include] = not include:find("/") and vim.uv.fs_stat(usr_include .. include) ~= nil
-      end
       local folders = {}
       for _, header in ipairs(named[include:match("[^/]+$")] or {}) do
         if vim.endswith(header, "/" .. include) then
@@ -38,11 +45,14 @@ local function guess(includes, files, usr_include)
       end
       for _, folder in ipairs(folders) do
         votes[folder] = (votes[folder] or 0) + 1 / #folders
-        after[folder] = after[folder] or system[include]
       end
     end
   end
   local folders = vim.tbl_keys(votes)
+  for _, folder in ipairs(folders) do
+    -- the headers of C++ include <version>, and macOS would take a file VERSION for it
+    after[folder] = after[folder] or vim.uv.fs_stat(folder .. "/version") ~= nil
+  end
   table.sort(folders, function(a, b)
     if after[a] ~= after[b] then
       return after[b] -- those that must not replace a system header come last
@@ -75,6 +85,40 @@ local function find_flags(root, done)
   end)
 end
 
+-- A header that is still missing after a save can be in a folder that is newer than the search: look again, and start
+-- clangd anew when there are others now.
+local looking = {} ---@type table<string, boolean> by project
+vim.api.nvim_create_autocmd("BufWritePost", {
+  group = vim.api.nvim_create_augroup("clangd_new_folders", { clear = true }),
+  callback = function(ev)
+    local client = vim.lsp.get_clients({ bufnr = ev.buf, name = "clangd" })[1]
+    local root = client and client.root_dir
+    if not root or not flags[root] or looking[root] then
+      return
+    end
+    looking[root] = true
+    vim.defer_fn(function() -- clangd needs a moment to report it
+      local missing = vim.iter(vim.diagnostic.get()):any(function(d)
+        return d.code == "pp_file_not_found" and vim.startswith(vim.api.nvim_buf_get_name(d.bufnr), root .. "/")
+      end)
+      if not missing then
+        looking[root] = nil
+        return
+      end
+      local before = vim.list_slice(flags[root])
+      find_flags(root, function()
+        looking[root] = nil
+        local now = vim.list_slice(flags[root])
+        table.sort(before)
+        table.sort(now)
+        if not vim.deep_equal(before, now) then
+          vim.cmd("silent! lsp restart clangd")
+        end
+      end)
+    end, 1000)
+  end,
+})
+
 return {
   {
     "neovim/nvim-lspconfig",
@@ -96,8 +140,19 @@ return {
           },
           -- One clangd for the repository. The extra started one for every folder with a Makefile.
           root_dir = function(buf, start)
-            local built = vim.fs.root(buf, { BUILT })
-            local root = built or vim.fs.root(buf, { ".git", "Makefile" })
+            local folder = vim.fs.dirname(vim.api.nvim_buf_get_name(buf))
+            local in_build = vim.fs.find("build/compile_commands.json", { path = folder, upward = true })[1]
+            local built = vim.fs.root(buf, { BUILT }) or in_build and vim.fs.dirname(vim.fs.dirname(in_build))
+            local root = built or vim.fs.root(buf, ".git")
+            if not root then -- the sources of an archive: the topmost folder that tells how to build them
+              local files = vim.fs.find({ "Makefile", "CMakeLists.txt", "configure" }, {
+                path = folder,
+                upward = true,
+                stop = vim.env.HOME,
+                limit = math.huge,
+              })
+              root = files[1] and vim.fs.dirname(files[#files])
+            end
             if built or not root or flags[root] then
               return start(root)
             end

@@ -53,6 +53,9 @@ vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWritePost", "File
     else
       step = level(vim.api.nvim_buf_get_lines(ev.buf, 0, 500, false))
     end
+    if bo.filetype == "make" or bo.filetype == "automake" then
+      step = "tab" -- make wants one in front of every recipe, whatever the other lines use
+    end
     if ev.event == "BufWritePost" and step == vim.b[ev.buf].indent_level then
       return -- a modeline or your own :set stays
     end

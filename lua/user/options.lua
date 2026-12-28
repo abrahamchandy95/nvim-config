@@ -27,8 +27,5 @@ vim.o.title, vim.o.titlelen = true, 0
 -- Neovim's SQL file type maps a dozen keys that start with Ctrl-C, so leaving insert mode with it waited for another key
 vim.g.omni_sql_no_default_maps = 1
 
--- python: basedpyright only (see lua/plugins/lang.lua for dropping ruff)
-vim.g.lazyvim_python_lsp = "basedpyright"
-
 -- powerlevel10k then marks its prompts, and [[ and ]] jump from one command to the next in a terminal
 vim.env.VSCODE_SHELL_INTEGRATION = 1

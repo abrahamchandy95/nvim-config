@@ -40,6 +40,21 @@ return {
           end,
         },
       })
+      -- What takes longer to read than "3 lines yanked" stays for 8 seconds instead of 2. From 20 lines on, the output of
+      -- a command opens in a split.
+      table.insert(opts.routes, {
+        view = "mini",
+        filter = {
+          any = {
+            { event = { "notify", "msg_show" }, error = true },
+            { event = { "notify", "msg_show" }, warning = true },
+            { event = "notify", min_height = 4 },
+            { event = "msg_show", kind = { "", "echo", "echomsg", "lua_print", "list_cmd" }, min_height = 4 },
+          },
+          ["not"] = { event = "msg_show", min_height = 20 },
+        },
+        opts = { timeout = 8000 },
+      })
     end,
   },
 }

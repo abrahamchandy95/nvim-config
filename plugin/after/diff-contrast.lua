@@ -55,9 +55,9 @@ vim.api.nvim_create_autocmd("DiffUpdated", {
     local wins = vim.tbl_filter(function(win)
       return vim.wo[win].diff
     end, vim.api.nvim_tabpage_list_wins(0))
-    if #wins == 2 then
-      vim.wo[wins[1]][0].winhighlight = "DiffAdd:DiffOldLine,DiffTextAdd:DiffOldText"
-      vim.wo[wins[2]][0].winhighlight = ""
+    -- the windows of a merge come one after the other, so for a moment they are two as well
+    for i, win in ipairs(wins) do
+      vim.wo[win][0].winhighlight = #wins == 2 and i == 1 and "DiffAdd:DiffOldLine,DiffTextAdd:DiffOldText" or ""
     end
   end,
 })

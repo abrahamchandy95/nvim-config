@@ -1,1 +1,1 @@
-../../../theme/neovim.lua
+../../theme/neovim.lua

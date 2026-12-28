@@ -78,7 +78,7 @@ return {
         for name, spec in pairs(hl) do
           local pill = (states[name:match("_visible$") or name:match("_selected$") or ""]).pill
           spec.bg, spec.italic, spec.sp = pill, false, nil
-          if name:find("^separator") then
+          if name:find("separator") then
             spec.fg, spec.bg = pill, "NONE"
           elseif (spec.fg or ""):find("^#") then -- the folder of two files with the same name, a changed file, ...
             spec.fg = on(spec.fg, pill)
@@ -115,6 +115,16 @@ return {
           return parts
         end
         return tab
+      end
+      -- the folder in front of two files with the same name: without this, Neovim runs a "%{...}" in it
+      local duplicates = require("bufferline.duplicates")
+      local folder = duplicates.component
+      duplicates.component = function(context)
+        local part = folder(context)
+        if part then
+          part.text = part.text:gsub("%%", "%%%%")
+        end
+        return part
       end
       require("bufferline").setup(opts)
     end,
@@ -270,7 +280,8 @@ return {
         for _, win in ipairs(files()) do
           local other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
           if file ~= "" and other ~= file and vim.fs.basename(other) == vim.fs.basename(file) then
-            return vim.fs.basename(vim.fs.dirname(file)) .. "/" .. name
+            local folder = vim.fs.basename(vim.fs.dirname(file)):gsub("%%", "%%%%") -- or Neovim runs a "%{...}" in it
+            return folder .. "/" .. name
           end
         end
         return name
@@ -304,6 +315,29 @@ return {
       end)
     end,
   },
+  -- The name of the function in the status line comes from trouble.nvim, which keeps the rest of the line with every name
+  -- of a file. A minified file has 60,000 of them in one line of 700 KB: that took 20 GB. No text from such lines.
+  {
+    "folke/trouble.nvim",
+    opts = function()
+      local item = require("trouble.item")
+      local add_text = item.add_text
+      item.add_text = function(items, opts)
+        local long = {} ---@type table<string, boolean> by buffer and line
+        for _, name in ipairs(items) do
+          local buf, row = name.buf, name.pos[1]
+          if buf and vim.api.nvim_buf_is_loaded(buf) and row <= vim.api.nvim_buf_line_count(buf) then
+            local line, offset = buf .. ":" .. row, vim.api.nvim_buf_get_offset
+            if long[line] == nil then
+              long[line] = offset(buf, row) - offset(buf, row - 1) > 5000
+            end
+            name.item.text = name.item.text or long[line] and "" or nil
+          end
+        end
+        return add_text(items, opts)
+      end
+    end,
+  },
   {
     "folke/noice.nvim",
     keys = { { "<leader>sn", false } }, -- an empty mapping, see <leader>t in lang.lua
@@ -313,11 +347,13 @@ return {
       lsp = { progress = { enabled = false } },
       views = {
         cmdline_popup = { size = { min_width = 50 }, border = { style = "rounded", padding = { 0, 1 } } },
+        mini = { size = { max_width = 60, max_height = 20 }, win_options = { wrap = true } },
       },
     },
   },
   {
     "nvim-neo-tree/neo-tree.nvim",
+    optional = true,
     opts = function(_, opts)
       opts.popup_border_style = "" -- as every other popup: what 'winborder' says
       -- the icons are wider than their cell and would touch the names: a second space, as in the pickers and the tabs
